@@ -79,24 +79,25 @@ pub struct Reader<R: ?Sized> {
 }
 
 impl<R: Read + ?Sized> Read for Reader<R> {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        if self.buffer.pos() >= self.buffer.len() && buffer.len() >= self.buffer.cap() {
+    fn read(&mut self, target: &mut [u8]) -> io::Result<usize> {
+        if self.buffer.pos() >= self.buffer.len() && target.len() >= self.buffer.cap() {
             debug_assert_eq!(self.buffer.pos(), self.buffer.len());
-            /* Buffer is exhausted and the target is at least as large as the current capacity, so
-            buffering would just add a copy without holding any leftover data. */
+            /* Our internal buffer is exhausted and the target buffer is at least as large as the
+            capacity of our internal buffer, so buffering internally would be a needless copy since
+            the read data would all fit in the target buffer directly. */
 
-            // Clear the buffer to invalidate its data before delegating to the inner reader
+            // Clear the internal buffer before delegating to the inner reader
             self.buffer.clear();
 
-            // Let the inner reader take things from here. Reading into the target buffer directly
-            return self.inner.read(buffer);
+            // Let the inner reader read into the target buffer directly
+            return self.inner.read(target);
         }
 
-        // Get a slice of data to put in the buffer
+        // Get a slice of data to put in the target buffer
         let mut data = self.fill_buf()?;
 
-        // Read from the slice into the buffer
-        let bytes_read = data.read(buffer)?;
+        // Read from the slice into the target buffer
+        let bytes_read = data.read(target)?;
 
         // Consume the read bytes
         self.consume(bytes_read);
@@ -104,27 +105,28 @@ impl<R: Read + ?Sized> Read for Reader<R> {
         Ok(bytes_read)
     }
 
-    fn read_vectored(&mut self, buffers: &mut [io::IoSliceMut<'_>]) -> io::Result<usize> {
+    fn read_vectored(&mut self, targets: &mut [io::IoSliceMut<'_>]) -> io::Result<usize> {
         // Get the total length of all the buffers
-        let total_length = buffers.iter().map(|b| b.len()).sum::<usize>();
+        let total_length = targets.iter().map(|b| b.len()).sum::<usize>();
 
         if self.buffer.pos() >= self.buffer.len() && total_length >= self.buffer.cap() {
             debug_assert_eq!(self.buffer.pos(), self.buffer.len());
-            /* Buffer is exhausted and the target is at least as large as the current capacity, so
-            buffering would just add a copy without holding any leftover data. */
+            /* Our internal buffer is exhausted and the target buffers combined are at least as
+            large as the capacity of our internal buffer, so buffering internally would be a
+            needless copy since the read data would all fit in the target buffers directly. */
 
-            // Clear the buffer to invalidate its data before delegating to the inner reader
+            // Clear the internal buffer before delegating to the inner reader
             self.buffer.clear();
 
-            // Let the inner reader take things from here. Reading into the target buffers directly
-            return self.inner.read_vectored(buffers);
+            // Let the inner reader read into the target buffers directly
+            return self.inner.read_vectored(targets);
         }
 
         // Get a slice of data to put in the buffers
         let mut data = self.fill_buf()?;
 
         // Read from the slice into the buffers
-        let bytes_read = data.read_vectored(buffers)?;
+        let bytes_read = data.read_vectored(targets)?;
 
         // Consume the read bytes
         self.consume(bytes_read);
@@ -135,26 +137,26 @@ impl<R: Read + ?Sized> Read for Reader<R> {
     // Like BufReader, clear our buffer and delegate if the inner reader optimizes `read_to_end`
     #[expect(clippy::indexing_slicing, reason = "pos ≤ len by Buffer invariant")]
     #[expect(clippy::arithmetic_side_effects, reason = "would OOM before overflow")]
-    fn read_to_end(&mut self, buf: &mut Vec<u8>) -> io::Result<usize> {
+    fn read_to_end(&mut self, target: &mut Vec<u8>) -> io::Result<usize> {
         // Get unconsumed data from the internal buffer
         let unconsumed = &self.buffer.buf()[self.buffer.pos()..];
         let unconsumed_bytes = unconsumed.len();
 
-        // Add all we have to the buffer
-        buf.try_reserve(unconsumed_bytes)?;
-        buf.extend_from_slice(unconsumed);
+        // Add all we have to the target buffer
+        target.try_reserve(unconsumed_bytes)?;
+        target.extend_from_slice(unconsumed);
 
         // Discard all data in the internal buffer
         self.buffer.clear();
 
-        // Let the inner reader take things from here
-        let bytes_read = self.inner.read_to_end(buf)?;
+        // Let the inner reader read into the target buffer directly
+        let bytes_read = self.inner.read_to_end(target)?;
 
         Ok(unconsumed_bytes + bytes_read)
     }
 
-    fn read_to_string(&mut self, buf: &mut String) -> io::Result<usize> {
-        if buf.is_empty() {
+    fn read_to_string(&mut self, target: &mut String) -> io::Result<usize> {
+        if target.is_empty() {
             // Optimized path for empty string
 
             // Here be dragons, don't poke them!
@@ -177,8 +179,8 @@ impl<R: Read + ?Sized> Read for Reader<R> {
 
                 // We take mutable ownership of the strings raw bytes with the guard as safety
                 let mut g = Guard {
-                    len: buf.len(),
-                    buf: unsafe { buf.as_mut_vec() },
+                    len: target.len(),
+                    buf: unsafe { target.as_mut_vec() },
                 };
 
                 // Read directly into the raw buffer
@@ -206,40 +208,44 @@ impl<R: Read + ?Sized> Read for Reader<R> {
             // Fallback path with intermediate vector
             let mut bytes = Vec::new();
             self.read_to_end(&mut bytes)?;
+
             let string = str::from_utf8(&bytes).map_err(|_| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
                     "stream did not contain valid UTF-8",
                 )
             })?;
-            *buf += string;
+            *target += string;
+
             Ok(string.len())
         }
     }
 
     #[expect(clippy::arithmetic_side_effects, reason = "would OOM before overflow")]
     #[expect(clippy::indexing_slicing, reason = "pos ≤ buf.len() by loop guard")]
-    fn read_exact(&mut self, buf: &mut [u8]) -> io::Result<()> {
+    fn read_exact(&mut self, target: &mut [u8]) -> io::Result<()> {
         if let Some(slice) = self
             .buffer
             .buf()
-            .get(self.buffer.pos()..(self.buffer.pos() + buf.len()))
+            .get(self.buffer.pos()..(self.buffer.pos() + target.len()))
         {
             // We have enough data in the internal buffer
 
             // Copy the data to the target buffer
-            buf.copy_from_slice(slice);
+            target.copy_from_slice(slice);
 
             // Mark the data as consumed in the internal buffer
-            self.consume(buf.len());
+            self.consume(target.len());
 
             return Ok(());
         }
 
-        // We don't have enough data, so read repeatedly until we do
+        /* We don't have enough data, so call read repeatedly to first consume
+        our internal buffer and then read from the source until we fill the
+        target buffer. */
         let mut pos = 0;
-        while pos < buf.len() {
-            match self.read(buf[pos..].as_mut()) {
+        while pos < target.len() {
+            match self.read(target[pos..].as_mut()) {
                 Ok(0) => {
                     return Err(io::Error::new(
                         io::ErrorKind::UnexpectedEof,
@@ -333,7 +339,7 @@ impl<R: Seek + ?Sized> Seek for Reader<R> {
             .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "inner reader position is before unread buffered data",
+                    "inner reader position is smaller than the number of unconsumed bytes",
                 )
             })
     }
