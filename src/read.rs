@@ -87,8 +87,10 @@ pub trait DynamicRead: BufRead {
 /// Ergonomic extensions to [`DynamicRead`].
 ///
 /// Provides generic wrappers around object-safe [`DynamicRead`] methods. Blanket-implemented for
-/// every `DynamicRead` implementor, including `&mut dyn DynamicRead`, so do not implement it
-/// directly.
+/// every `DynamicRead` implementor, including `dyn DynamicRead`, so do not implement it directly.
+/// Its methods can therefore be called through a `&mut dyn DynamicRead`. References and boxes do
+/// not implement `DynamicRead` themselves, though, so `&mut R` or `Box<R>` cannot be passed where
+/// a `DynamicRead` type is expected.
 pub trait DynamicReadExt: DynamicRead {
     /// Reads from the underlying reader while `predicate` returns `true`.
     ///

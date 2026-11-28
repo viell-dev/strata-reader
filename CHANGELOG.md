@@ -72,6 +72,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Buffer` now explain when it is reported: all unread data is validated,
   including bytes after the delimiter, so the same input can succeed or fail
   depending on how the source splits its reads.
+- Correct `DynamicReadExt`'s documentation, which said it is implemented for
+  `&mut dyn DynamicRead`. It is implemented for `dyn DynamicRead`, so its
+  methods can be called through `&mut dyn DynamicRead`, but `&mut R` and
+  `Box<R>` do not implement `DynamicRead`.
 - Correct the `Buffer` overview, which said growth is always automatic and
   exponential and shrinking always manual. It now lists how each operation
   changes the capacity. The replacement buffers of `take_buffer` and
