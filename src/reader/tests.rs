@@ -38,6 +38,26 @@ impl<R: Seek> Seek for SeekCountingReader<R> {
     }
 }
 
+/// A reader whose calls alternate: an `Interrupted` error, then a read of at most `limit` bytes.
+struct InterruptEachReader<R> {
+    inner: R,
+    limit: usize,
+    interrupted: bool,
+}
+
+impl<R: Read> Read for InterruptEachReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if !self.interrupted {
+            self.interrupted = true;
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "interrupted"));
+        }
+        self.interrupted = false;
+
+        let len = buf.len().min(self.limit);
+        self.inner.read(&mut buf[..len])
+    }
+}
+
 // -----------------------------------------------------------------------------
 // Reader - impl Read
 // -----------------------------------------------------------------------------
@@ -311,6 +331,69 @@ fn test_reader_read_read_exact() {
     assert_eq!(buf, data.as_bytes());
     assert_eq!(reader.buffer.len(), 13); // data was buffered
     assert_eq!(reader.buffer.pos(), 13); // bytes were consumed
+
+    /* That interruption never reached `read_exact`: a 13-byte request is read through the
+    buffer, and the buffer retries interruptions itself. With the buffer empty, a request at
+    least as large as its capacity is read straight from the source instead, so an interruption
+    there reaches `read_exact`, which has to retry it */
+
+    // The bytes cycle through 0..=250, so a byte that is lost or read twice breaks the match
+    let data: Vec<u8> = (0..=250).cycle().take(3 * CHUNK_SIZE).collect();
+
+    // Read all 24 KiB at once through an 8 KiB buffer, with every read interrupted first
+    let source = InterruptEachReader {
+        inner: Cursor::new(&data),
+        limit: 37,
+        interrupted: false,
+    };
+    let mut reader = Reader::new(source); // Capacity is CHUNK_SIZE
+    let mut buf = vec![0u8; data.len()];
+    reader.read_exact(&mut buf).unwrap();
+
+    /* Until less than the capacity was left, just over 16 KiB in, the reads came straight from
+    the source and `read_exact` retried each interruption. The rest came through the buffer.
+    Either way, every byte arrived in order */
+    assert_eq!(buf, data);
+
+    // The source was read to the end, and the buffer holds nothing unread
+    assert_eq!(
+        reader.get_ref().inner.position(),
+        u64::try_from(data.len()).unwrap()
+    );
+    assert_eq!(reader.buffer.pos(), reader.buffer.len());
+
+    // Now start with 32 unread bytes in the buffer: one 37-byte read, of which 5 are consumed
+    let source = InterruptEachReader {
+        inner: Cursor::new(&data),
+        limit: 37,
+        interrupted: false,
+    };
+    let mut reader = Reader::new(source);
+    assert_eq!(reader.fill_buf().unwrap().len(), 37); // The buffer retried the interruption
+    reader.consume(5);
+
+    /* Read 16 KiB. The first read returns the 32 buffered bytes. That empties the buffer while
+    more than its capacity is still requested, so the next reads come straight from the source,
+    retried by `read_exact`, until the rest comes through the buffer again */
+    let mut buf = vec![0u8; 2 * CHUNK_SIZE];
+    reader.read_exact(&mut buf).unwrap();
+
+    // The buffered bytes came first, then the source's, with none lost or repeated
+    let end = 5 + 2 * CHUNK_SIZE;
+    assert_eq!(buf, &data[5..end]);
+
+    /* The last read through the buffer took a full 37 bytes from the source, more than was still
+    needed. The surplus stays unread in the buffer: it must be the bytes right after `end`, and
+    the source must be just past them */
+    let unread = reader.buffer.len() - reader.buffer.pos();
+    assert_eq!(
+        &reader.buffer.buf()[reader.buffer.pos()..],
+        &data[end..end + unread]
+    );
+    assert_eq!(
+        reader.get_ref().inner.position(),
+        u64::try_from(end + unread).unwrap()
+    );
 }
 
 // -----------------------------------------------------------------------------
