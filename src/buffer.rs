@@ -1542,12 +1542,33 @@ impl Buffer {
         // Capture starting capacity to use as shrink limit
         let starting_capacity = self.cap;
         let mut total_bytes_read = 0;
-        // Start checking from the first valid char at or after pos
-        let mut check_pos = self.align_pos_to_next_char(self.pos);
-        // End of the text decoded so far, which starts at `check_pos`
-        let mut end = check_pos;
+        // The text starts at the first char boundary at or after pos
+        let mut text_start = self.align_pos_to_next_char(self.pos);
+        // Where the next search starts
+        let mut check_pos = text_start;
+        // End of the text decoded so far
+        let mut end = text_start;
 
         loop {
+            /* A continuation byte right after decoded text cannot belong to it, so it is invalid
+            UTF-8. Before any text is decoded, continuation bytes instead finish the character the
+            read position is inside, and are skipped. as_str_from skips them either way, and the
+            next decode starts at `end` while the data is too short for the needle, or for a
+            one-byte needle, so check here. */
+            let next = self.align_pos_to_next_char(end);
+            if next != end {
+                if end != text_start {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "stream did not contain valid UTF-8",
+                    ));
+                }
+
+                text_start = next;
+                check_pos = cmp::max(check_pos, next);
+                end = next;
+            }
+
             if self.len - check_pos < needle.len() {
                 /* Too short to contain the needle, so skip the search and only decode the bytes
                 after `end`. `check_pos` stays put, so the first search covers all of the text,
@@ -1570,7 +1591,10 @@ impl Buffer {
                 we land on a char boundary (backward) so that as_str_from won't skip past a valid
                 needle start */
                 end = check_pos + unchecked.len();
-                check_pos = self.align_pos_to_char((end + 1).saturating_sub(needle.len()));
+                check_pos = cmp::max(
+                    self.align_pos_to_char((end + 1).saturating_sub(needle.len())),
+                    text_start,
+                );
             }
 
             match self.read_once(&mut reader, &mut total_bytes_read, growth_limit)? {
