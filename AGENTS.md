@@ -51,7 +51,8 @@ Key design: `Buffer` does the heavy lifting; the `Reader` delegates to it while 
   state assertions, and short comments at each observable transition.
 - Files under `examples/`, `tests/`, and `benches/` are example material under
   `LICENSE-CLARIFICATION.md` and ship in the package: keep the `include` list in `Cargo.toml`
-  current. `Cargo.lock` is ignored; Criterion is the only dependency, for development only.
+  current. `Cargo.lock` is deliberately ignored, for the reason `.gitignore` gives; Criterion is
+  the only dependency, for development only.
 
 ## CI
 

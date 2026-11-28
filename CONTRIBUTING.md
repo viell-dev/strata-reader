@@ -61,6 +61,9 @@ description:
 
   Releases also check the minimum supported compiler and the packaged source; see
   [RELEASING.md](https://github.com/viell-dev/strata-reader/blob/main/RELEASING.md).
+- Report suspected security vulnerabilities privately, as the
+  [security policy](https://github.com/viell-dev/strata-reader/blob/main/SECURITY.md) describes,
+  not in a public issue or pull request.
 
 ## Provenance
 
