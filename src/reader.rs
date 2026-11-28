@@ -515,8 +515,8 @@ impl<R: ?Sized> Reader<R> {
     /// reads. It includes any unconsumed read-ahead; handle those bytes before continuing with
     /// input from the replacement buffer.
     ///
-    /// The replacement starts at the default capacity. Only the fills that read more than once
-    /// grow it; a single [`fill`](DynamicRead::fill) and the standard [`Read`] and [`BufRead`]
+    /// The replacement starts at the default capacity. Every fill except a single
+    /// [`fill`](DynamicRead::fill) can grow it; that and the standard [`Read`] and [`BufRead`]
     /// methods use its existing space.
     #[inline]
     pub fn take_buffer(&mut self) -> Buffer {
@@ -532,9 +532,9 @@ impl<R: ?Sized> Reader<R> {
     /// consumed. The unconsumed bytes stay in the reader at the start of a fresh replacement
     /// buffer, so subsequent reads continue where they left off.
     ///
-    /// The replacement starts at the smallest capacity that fits the unconsumed data. Only the
-    /// fills that read more than once grow it; a single [`fill`](DynamicRead::fill) and the
-    /// standard [`Read`] and [`BufRead`] methods use its existing space. This allocates a
+    /// The replacement starts at the smallest capacity that fits the unconsumed data. Every fill
+    /// except a single [`fill`](DynamicRead::fill) can grow it; that and the standard [`Read`] and
+    /// [`BufRead`] methods use its existing space. This allocates a
     /// replacement and copies the unconsumed suffix into it. Shrinking the returned buffer may also
     /// move its storage. When nothing is consumed, an empty default buffer is returned and the
     /// reader's buffer is left unchanged.
