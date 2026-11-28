@@ -2,6 +2,7 @@
 
 #![expect(
     clippy::indexing_slicing,
+    clippy::too_many_lines,
     clippy::unwrap_used,
     reason = "Okay in tests"
 )]
@@ -24,6 +25,19 @@ impl<R: Read> Read for InterruptOnceReader<R> {
             return Err(io::Error::new(io::ErrorKind::Interrupted, "interrupted"));
         }
         self.inner.read(buf)
+    }
+}
+
+/// A reader that returns at most `limit` bytes per read.
+struct ShortReads<R> {
+    inner: R,
+    limit: usize,
+}
+
+impl<R: Read> Read for ShortReads<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let len = buf.len().min(self.limit);
+        self.inner.read(&mut buf[..len])
     }
 }
 
@@ -2137,6 +2151,64 @@ fn test_buffer_fill_until_str() {
     assert_eq!(read, UnboundedFillResult::Capped(5 * CHUNK_SIZE));
     assert_eq!(buffer.len(), 5 * CHUNK_SIZE);
     assert_eq!(buffer.cap(), 5 * CHUNK_SIZE);
+
+    // Long Needle, Short Reads: -------------------------------------------------------------------
+
+    /* One-byte reads keep the data shorter than a long needle for many reads. Until it is long
+    enough to match, only the new bytes are decoded, then the search over the overlap takes over */
+    let needle = "世界".repeat(8); // 48 bytes
+    let data = format!("{}{needle}tail", "aé".repeat(4)); // The needle starts at byte 12
+
+    // A needle that starts while the data is still shorter than it is found
+    let mut buffer = Buffer::new();
+    let source = ShortReads {
+        inner: Cursor::new(data.as_bytes()),
+        limit: 1,
+    };
+    let read = buffer.fill_until_str(source, &needle, None).unwrap();
+
+    // The read that completed the needle was the last one
+    let found_len = data.len() - "tail".len();
+    assert_eq!(read, UnboundedFillResult::Complete(found_len));
+    assert_eq!(buffer.buf(), &data.as_bytes()[..found_len]);
+
+    // A needle longer than the whole input reaches EOF with every byte read
+    let mut buffer = Buffer::new();
+    let source = ShortReads {
+        inner: Cursor::new(&data.as_bytes()[..found_len]),
+        limit: 1,
+    };
+    let longer = format!("{data}!");
+    let read = buffer.fill_until_str(source, &longer, None).unwrap();
+
+    assert_eq!(read, UnboundedFillResult::Eof(found_len));
+    assert_eq!(buffer.buf(), &data.as_bytes()[..found_len]);
+
+    // Invalid UTF-8 is still reported while the data is too short to search
+    let mut buffer = Buffer::new();
+    let source = ShortReads {
+        inner: Cursor::new(b"ab\xffcd"),
+        limit: 1,
+    };
+    let error = buffer.fill_until_str(source, &needle, None).unwrap_err();
+
+    // The read that brought in the invalid byte was the last one
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(buffer.buf(), b"ab\xff");
+
+    // Consumed data does not count toward the length a match needs
+    let mut buffer = Buffer::new();
+    buffer.inject_test_data(b"ENDEN");
+    buffer.consume(3); // Keeps "EN" unread
+    let source = ShortReads {
+        inner: Cursor::new(b"D"),
+        limit: 1,
+    };
+    let read = buffer.fill_until_str(source, "ENDEND", None).unwrap();
+
+    // Only "END" is unread, so "ENDEND" is not found
+    assert_eq!(read, UnboundedFillResult::Eof(1));
+    assert_eq!(buffer.buf(), b"ENDEND");
 }
 
 /* Coverage note: `fill_until_str` relies on `read_once` and `shrink_targeted`.
