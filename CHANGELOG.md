@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A text-search benchmark group: `fill_until_str` with needles of 4 bytes to
+  4 KiB, through a source that returns 1 byte, 64 bytes, or everything
+  requested per read, against a `fill_until` control.
+
 ### Changed
 
 - `Buffer::fill_until_str`, and with it `Reader::fill_until_str`, decodes each

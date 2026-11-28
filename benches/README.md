@@ -80,6 +80,20 @@ The exact-sized case is deliberate: a full buffer may grow to make the read that
 The final capacities are checked as 24, 24, and 32 KiB respectively. Compare complete lifecycle
 times; this experiment cannot isolate the allocator's reallocation cost from everything else.
 
+## Text search: what does a long needle cost with short reads?
+
+[Source](reader/search.rs). Search 16 KiB of `a` bytes ending in `b` through `Reader`, from a
+source that returns at most 1 byte, 64 bytes, or as much as requested per read. `fill_until_str`
+looks for needles of 4 bytes, 256 bytes, or 4 KiB, each `a` bytes ending in `b`, so every search
+reads the whole input before it matches. `fill_until(b'b')` is the control: a byte search that does
+not validate UTF-8.
+
+Compare needle lengths at the same read size. Once the needle fits in the unread data, each read
+makes `fill_until_str` revisit up to `needle.len() - 1` earlier bytes, so short reads show how that
+cost grows with the needle. One iteration constructs the reader, fills it until the needle is found,
+and drops it; generating the input is excluded. Before timing, each case is checked to read exactly
+the whole input.
+
 ## Run and compare
 
 The harness uses [Criterion](https://docs.rs/criterion/) as a development-only dependency, with
@@ -105,7 +119,8 @@ that are unchanged between the two commits. With the results, record both commit
 the hardware, and anything else running. A second run shows whether differences repeat; neither
 says anything about other machines.
 
-These are warm, in-memory inputs, not disk/network, short-read, or concurrent workloads.
+These are warm, in-memory inputs, not disk/network or concurrent workloads. Only the text
+search limits the size of each read.
 Construction and final drops are timed in all groups except retention. Small cases include
 harness overhead.
 
