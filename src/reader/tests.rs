@@ -1208,3 +1208,9 @@ fn test_reader_fill_exact() {
 /* Coverage note: `fill_until_str` is a thin wrapper over `Buffer::fill_until_str`.
  * Its behavior is covered by the `Buffer::fill_until_str` test.
  */
+
+// -----------------------------------------------------------------------------
+// Reader - Random sequences checked against a model
+// -----------------------------------------------------------------------------
+
+mod model;

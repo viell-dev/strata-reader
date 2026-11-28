@@ -60,6 +60,31 @@ impl Buffer {
         self.buf[self.len..self.len + data.len()].copy_from_slice(data);
         self.len += data.len();
     }
+
+    /// Test helper asserting the invariants every operation must leave in place.
+    ///
+    /// `context` describes the step being checked, for failure messages.
+    pub(crate) fn assert_invariants(&self, context: &str) {
+        assert!(
+            self.pos <= self.len,
+            "{context}: read position past the data"
+        );
+        assert!(self.len <= self.cap, "{context}: data past the capacity");
+        assert!(
+            self.cap >= CHUNK_SIZE,
+            "{context}: capacity below one chunk"
+        );
+        assert_eq!(
+            self.cap % CHUNK_SIZE,
+            0,
+            "{context}: capacity not chunk-aligned"
+        );
+        assert_eq!(
+            self.buf.len(),
+            self.cap,
+            "{context}: storage length is not the capacity"
+        );
+    }
 }
 
 thread_local! {

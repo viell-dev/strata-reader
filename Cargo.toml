@@ -18,6 +18,7 @@ include = [
   "src/read.rs",
   "src/reader.rs",
   "src/reader/tests.rs",
+  "src/reader/tests/model.rs",
   "benches/**",
   "examples/**",
   "tests/**",
