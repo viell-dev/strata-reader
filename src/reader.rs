@@ -157,52 +157,54 @@ impl<R: Read + ?Sized> Read for Reader<R> {
 
     fn read_to_string(&mut self, buf: &mut String) -> io::Result<usize> {
         if buf.is_empty() {
-            // Optimized path for empty string
+            /* Read straight into the string's bytes, which saves the allocation and copy of the
+            side buffer below. This mirrors std's `BufReader::read_to_string` and its private
+            `append_to_string` helper. */
 
-            // Here be dragons, don't poke them!
-            #[expect(unsafe_code, reason = "Exactly what BufReader does")]
-            {
-                // RAII guard to ensure panic-safety and automatic rollback
-                struct Guard<'a> {
-                    buf: &'a mut Vec<u8>,
-                    len: usize,
-                }
+            /// Clears the borrowed bytes when dropped unless `keep` is set, which happens only
+            /// once they are validated, so neither an error nor a panic leaves invalid UTF-8.
+            struct Guard<'a> {
+                bytes: &'a mut Vec<u8>,
+                keep: bool,
+            }
 
-                impl Drop for Guard<'_> {
-                    fn drop(&mut self) {
-                        // Truncates the string to rollback invalid UTF-8
-                        unsafe {
-                            self.buf.set_len(self.len);
-                        }
+            impl Drop for Guard<'_> {
+                fn drop(&mut self) {
+                    if !self.keep {
+                        self.bytes.clear();
                     }
                 }
+            }
 
-                // We take mutable ownership of the strings raw bytes with the guard as safety
-                let mut g = Guard {
-                    len: buf.len(),
-                    buf: unsafe { buf.as_mut_vec() },
-                };
+            /* SAFETY: `as_mut_vec` lets the bytes break `String`'s UTF-8 invariant, so they must
+            be valid UTF-8 again before the string is used. `read_to_end` may leave anything in
+            them: the inner reader's implementation can append, overwrite, or shrink the vector,
+            not only append. That is sound here only because the string starts empty, so all of
+            its bytes afterwards are new and are validated together below. On every other path,
+            including a panic inside `read_to_end`, the guard clears them. */
+            #[expect(
+                unsafe_code,
+                reason = "Reads into the string's bytes, as `BufReader` does"
+            )]
+            let mut guard = Guard {
+                bytes: unsafe { buf.as_mut_vec() },
+                keep: false,
+            };
 
-                // Read directly into the raw buffer
-                let ret = self.read_to_end(g.buf);
+            let result = self.read_to_end(guard.bytes);
 
-                // read_to_end only appends so we can skip bounds checks
-                let appended = unsafe { g.buf.get_unchecked(g.len..) };
-
-                // validate the appended bytes as valid UTF-8
-                if str::from_utf8(appended).is_err() {
-                    // Validation failed, return an error. The guard will rollback the string
-                    ret.and_then(|_| {
-                        Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "stream did not contain valid UTF-8",
-                        ))
-                    })
-                } else {
-                    // Validation succeeded, update the string length
-                    g.len = g.buf.len();
-                    ret
-                }
+            if str::from_utf8(guard.bytes.as_slice()).is_ok() {
+                // Keep the bytes, including those read before an I/O error
+                guard.keep = true;
+                result
+            } else {
+                // Report an I/O error in preference; the guard clears the bytes either way
+                result.and_then(|_| {
+                    Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "stream did not contain valid UTF-8",
+                    ))
+                })
             }
         } else {
             // Fallback path with intermediate vector
