@@ -50,6 +50,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is not one, such as three chunks from `with_capacity`, grew to the next
   power-of-two multiple. `grow` and the fills always request more than the
   current capacity and are unaffected.
+- Document the errors of `Reader`'s fills, `Reader::seek_relative`,
+  `DynamicRead::fill` and `fill_while_dyn`, and `DynamicReadExt::fill_while`,
+  including the `InvalidData` error that `Reader::fill_until_char` and
+  `fill_until_str` return for invalid UTF-8. The text fills of `Reader` and
+  `Buffer` now explain when it is reported: all unread data is validated,
+  including bytes after the delimiter, so the same input can succeed or fail
+  depending on how the source splits its reads.
 
 ## [0.1.3] - 2026-10-10
 
