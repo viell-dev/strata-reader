@@ -1473,8 +1473,8 @@ impl Buffer {
 
     /// Reads from a reader until a string delimiter is found, growing the buffer as needed.
     ///
-    /// Existing unconsumed data is checked first. A small overlap may be revisited between
-    /// iterations so matches spanning read boundaries are not missed.
+    /// Existing unconsumed data is checked first. Up to `needle.len() - 1` bytes may be revisited
+    /// between reads so matches spanning read boundaries are not missed.
     ///
     /// Pass a `growth_limit` to cap how large the buffer may grow, or `None` to grow up to the
     /// maximum capacity the implementation supports. Non-aligned limits are rounded up to the
@@ -1515,21 +1515,34 @@ impl Buffer {
         let mut total_bytes_read = 0;
         // Start checking from the first valid char at or after pos
         let mut check_pos = self.align_pos_to_next_char(self.pos);
+        // End of the text decoded so far, which starts at `check_pos`
+        let mut end = check_pos;
 
         loop {
-            /* Decode only the unchecked portion as UTF-8 and search for the needle. as_str_from
-            trims incomplete chars at the trailing edge, so they'll be re-examined next iteration
-            when more bytes arrive */
-            let unchecked = self.as_str_from(check_pos)?;
-            if unchecked.contains(needle) {
-                break;
-            }
+            if self.len - check_pos < needle.len() {
+                /* Too short to contain the needle, so skip the search and only decode the bytes
+                after `end`. `check_pos` stays put, so the first search covers all of the text,
+                including a needle that starts in it. Decoding from `check_pos` on every read would
+                be quadratic for short reads while the needle is longer than the data. as_str_from
+                trims incomplete chars at the trailing edge, so they'll be re-examined next
+                iteration */
+                end += self.as_str_from(end)?.len();
+            } else {
+                /* Decode only the unchecked portion as UTF-8 and search for the needle. as_str_from
+                trims incomplete chars at the trailing edge, so they'll be re-examined next
+                iteration when more bytes arrive */
+                let unchecked = self.as_str_from(check_pos)?;
+                if unchecked.contains(needle) {
+                    break;
+                }
 
-            /* Advance past checked data, but back up by `needle.len() - 1` to catch matches that
-            span the boundary between this read and the next. align_pos_to_char ensures we land on a
-            char boundary (backward) so that as_str_from won't skip past a valid needle start */
-            let end = check_pos + unchecked.len();
-            check_pos = self.align_pos_to_char((end + 1).saturating_sub(needle.len()));
+                /* Advance past checked data, but back up by `needle.len() - 1` to catch matches
+                that span the boundary between this read and the next. align_pos_to_char ensures
+                we land on a char boundary (backward) so that as_str_from won't skip past a valid
+                needle start */
+                end = check_pos + unchecked.len();
+                check_pos = self.align_pos_to_char((end + 1).saturating_sub(needle.len()));
+            }
 
             match self.read_once(&mut reader, &mut total_bytes_read, growth_limit)? {
                 ReadOnce::Capped => return Ok(UnboundedFillResult::Capped(total_bytes_read)),

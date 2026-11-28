@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `Buffer::fill_until_str`, and with it `Reader::fill_until_str`, decodes each
+  read's new bytes once while the unconsumed data is shorter than the needle,
+  and searches all of it once the needle fits. Previously it decoded all of
+  that data again on every read, which took quadratic time for short reads
+  with a needle longer than the input. Once the needle fits, each read still
+  revisits up to `needle.len() - 1` earlier bytes, as the documentation now
+  states instead of "a small overlap".
+
 ### Fixed
 
 - `Buffer::shrink_targeted` no longer sets the capacity above the allocated

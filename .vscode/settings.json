@@ -62,6 +62,8 @@
 
   // Words to ignore in spell-checking.
   "cSpell.ignoreWords": [
+    "ENDEN",
+    "ENDEND",
     "MSRV",
     "MSVC",
     "RAII",
@@ -75,6 +77,7 @@
     "rustc",
     "rustdoc",
     "rustfmt",
-    "unexpected_cfgs"
+    "unexpected_cfgs",
+    "xffcd"
   ]
 }
