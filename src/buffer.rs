@@ -566,7 +566,7 @@ impl Buffer {
         }
 
         // Round up `capacity` to the nearest power-of-two multiple of `CHUNK_SIZE`
-        ((capacity + CHUNK_SIZE - 1) / CHUNK_SIZE).next_power_of_two() * CHUNK_SIZE
+        capacity.div_ceil(CHUNK_SIZE).next_power_of_two() * CHUNK_SIZE
     }
 
     /// Rounds capacity up to the nearest [`CHUNK_SIZE`] multiple.
@@ -605,7 +605,7 @@ impl Buffer {
         }
 
         // Round up `capacity` to the nearest multiple of `CHUNK_SIZE`
-        ((capacity + CHUNK_SIZE - 1) / CHUNK_SIZE) * CHUNK_SIZE
+        capacity.div_ceil(CHUNK_SIZE) * CHUNK_SIZE
     }
 
     /// Grows the buffer capacity to the next power-of-two multiple of [`CHUNK_SIZE`].
@@ -1461,7 +1461,9 @@ impl Buffer {
     /// # Errors
     ///
     /// Returns any I/O errors encountered while reading, or an
-    /// [`InvalidData`](io::ErrorKind::InvalidData) error if the buffer contains invalid UTF-8.
+    /// [`InvalidData`](io::ErrorKind::InvalidData) error if the unread data is not valid UTF-8, as
+    /// [`fill_until_str`](Self::fill_until_str) describes. Bytes read before the error stay in the
+    /// buffer.
     pub fn fill_until_char(
         &mut self,
         reader: impl Read,
@@ -1498,7 +1500,16 @@ impl Buffer {
     /// # Errors
     ///
     /// Returns any I/O errors encountered while reading, or an
-    /// [`InvalidData`](io::ErrorKind::InvalidData) error if the buffer contains invalid UTF-8.
+    /// [`InvalidData`](io::ErrorKind::InvalidData) error if the unread data is not valid UTF-8.
+    /// Bytes read before the error stay in the buffer.
+    ///
+    /// The search validates all the unread data it holds, including bytes after the delimiter that
+    /// arrived in the same read, so invalid UTF-8 anywhere in it fails the search even when the
+    /// delimiter comes first. Whether a search succeeds can therefore depend on how the source
+    /// splits its reads: the delimiter is found if a read ends before the invalid bytes, and the
+    /// search fails if they arrive together. Two cases are not errors: continuation bytes at the
+    /// start of the unread data, left by a read position inside a character, are skipped, and an
+    /// incomplete character at the very end waits for the next read, or stays in the buffer at EOF.
     #[expect(clippy::arithmetic_side_effects, reason = "Safe by invariant")]
     pub fn fill_until_str(
         &mut self,

@@ -386,6 +386,11 @@ impl<R: Seek + ?Sized> Reader<R> {
     /// through unconsumed bytes or backward through consumed lookbehind, only the buffer cursor
     /// moves and the inner reader is left untouched. Otherwise it falls back to [`Seek::seek`],
     /// which clears the buffer on success.
+    ///
+    /// # Errors
+    ///
+    /// Returns any error from seeking the inner reader, which can only happen when the target is
+    /// outside the retained buffer.
     #[inline]
     pub fn seek_relative(&mut self, offset: i64) -> io::Result<()> {
         Seek::seek_relative(self, offset)
@@ -590,7 +595,11 @@ impl<R: Read + ?Sized> Reader<R> {
     /// Returns the total number of newly read bytes. If the reader reaches EOF before `amt` bytes
     /// are read, the partial count is returned without error.
     ///
-    /// Returns an error if the request would cause the buffer to exceed `max_capacity`.
+    /// # Errors
+    ///
+    /// Returns an [`InvalidInput`](io::ErrorKind::InvalidInput) error, without reading, if `amt`
+    /// more bytes would not fit within `max_capacity`. Otherwise returns any I/O error from the
+    /// underlying reader; bytes read before the error stay in the buffer.
     pub fn fill_amount(&mut self, amt: usize) -> io::Result<usize> {
         self.ensure_fill_within_max_capacity(amt)?;
 
@@ -602,11 +611,14 @@ impl<R: Read + ?Sized> Reader<R> {
     /// Fills the buffer with exactly `amt` additional bytes from the underlying reader, growing as
     /// needed.
     ///
-    /// Returns an error if the reader reaches EOF before `amt` bytes are read
-    /// ([`UnexpectedEof`](io::ErrorKind::UnexpectedEof)), or if the request would cause the buffer
-    /// to exceed `max_capacity` ([`InvalidInput`](io::ErrorKind::InvalidInput)).
-    /// On I/O error, the source may have advanced; do not rely on recovering partial new input
-    /// from the buffer. Use a non-exact fill when partial progress must remain inspectable.
+    /// # Errors
+    ///
+    /// Returns an [`InvalidInput`](io::ErrorKind::InvalidInput) error, without reading, if `amt`
+    /// more bytes would not fit within `max_capacity`. Returns an
+    /// [`UnexpectedEof`](io::ErrorKind::UnexpectedEof) error if the reader reaches EOF first, and
+    /// any other I/O error from the underlying reader. After an I/O error the source may have
+    /// advanced; do not rely on recovering partial new input from the buffer. Use a non-exact fill
+    /// when partial progress must remain inspectable.
     pub fn fill_exact(&mut self, amt: usize) -> io::Result<()> {
         self.ensure_fill_within_max_capacity(amt)?;
 
@@ -616,6 +628,11 @@ impl<R: Read + ?Sized> Reader<R> {
     /// Reads from the underlying reader until EOF or `max_capacity` is reached.
     ///
     /// Returns the total number of bytes read.
+    ///
+    /// # Errors
+    ///
+    /// Returns any I/O error from the underlying reader. Bytes read before the error stay in the
+    /// buffer.
     pub fn fill_to_end(&mut self) -> io::Result<usize> {
         // Can't use Buffer::fill_to_end since it doesn't take a growth limit
         self.fill_while_dyn(&mut |_| true)
@@ -628,6 +645,11 @@ impl<R: Read + ?Sized> Reader<R> {
     /// buffer. The delimiter remains in the buffer when found.
     ///
     /// Returns the total number of bytes read.
+    ///
+    /// # Errors
+    ///
+    /// Returns any I/O error from the underlying reader. Bytes read before the error stay in the
+    /// buffer.
     pub fn fill_until(&mut self, byte: u8) -> io::Result<usize> {
         self.buffer
             .fill_until(&mut self.inner, byte, Some(self.max_capacity))
@@ -641,6 +663,13 @@ impl<R: Read + ?Sized> Reader<R> {
     /// are handled correctly, and the delimiter remains in the buffer when found.
     ///
     /// Returns the total number of bytes read.
+    ///
+    /// # Errors
+    ///
+    /// Returns any I/O error from the underlying reader, or an
+    /// [`InvalidData`](io::ErrorKind::InvalidData) error if the unread data is not valid UTF-8, as
+    /// [`fill_until_str`](Self::fill_until_str) describes. Bytes read before the error stay in the
+    /// buffer.
     pub fn fill_until_char(&mut self, ch: char) -> io::Result<usize> {
         self.buffer
             .fill_until_char(&mut self.inner, ch, Some(self.max_capacity))
@@ -654,6 +683,20 @@ impl<R: Read + ?Sized> Reader<R> {
     /// correctly, and the delimiter remains in the buffer when found.
     ///
     /// Returns the total number of bytes read.
+    ///
+    /// # Errors
+    ///
+    /// Returns any I/O error from the underlying reader, or an
+    /// [`InvalidData`](io::ErrorKind::InvalidData) error if the unread data is not valid UTF-8.
+    /// Bytes read before the error stay in the buffer.
+    ///
+    /// The search validates all the unread data it holds, including bytes after the delimiter that
+    /// arrived in the same read, so invalid UTF-8 anywhere in it fails the search even when the
+    /// delimiter comes first. Whether a search succeeds can therefore depend on how the source
+    /// splits its reads: the delimiter is found if a read ends before the invalid bytes, and the
+    /// search fails if they arrive together. Two cases are not errors: continuation bytes at the
+    /// start of the unread data, left by a read position inside a character, are skipped, and an
+    /// incomplete character at the very end waits for the next read, or stays in the buffer at EOF.
     pub fn fill_until_str(&mut self, needle: &str) -> io::Result<usize> {
         self.buffer
             .fill_until_str(&mut self.inner, needle, Some(self.max_capacity))

@@ -2209,6 +2209,48 @@ fn test_buffer_fill_until_str() {
     // Only "END" is unread, so "ENDEND" is not found
     assert_eq!(read, UnboundedFillResult::Eof(1));
     assert_eq!(buffer.buf(), b"ENDEND");
+
+    // Invalid UTF-8: -----------------------------------------------------------------------------
+
+    /* All unread data is validated, including bytes after the delimiter, so the same input can
+    fail or succeed depending on how the source splits its reads */
+
+    // An invalid byte after the delimiter, delivered in the same read, fails the search
+    let mut buffer = Buffer::new();
+    let error = buffer
+        .fill_until_str(Cursor::new(b"END\xff"), "END", None)
+        .unwrap_err();
+
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(buffer.buf(), b"END\xff"); // The bytes read stay in the buffer
+
+    // The same bytes succeed when the first read ends after the delimiter
+    let mut buffer = Buffer::new();
+    let source = ShortReads {
+        inner: Cursor::new(b"END\xff"),
+        limit: 3,
+    };
+    let read = buffer.fill_until_str(source, "END", None).unwrap();
+
+    assert_eq!(read, UnboundedFillResult::Complete(3));
+    assert_eq!(buffer.buf(), b"END"); // The invalid byte was never read
+
+    // A continuation byte at the start of the unread data is skipped, not an error
+    let mut buffer = Buffer::new();
+    let read = buffer
+        .fill_until_str(Cursor::new(b"\x80END"), "END", None)
+        .unwrap();
+
+    assert_eq!(read, UnboundedFillResult::Complete(4));
+
+    // An incomplete character at the very end is not an error either, even at EOF
+    let mut buffer = Buffer::new();
+    let read = buffer
+        .fill_until_str(Cursor::new(b"prefix\xe4\xb8"), "END", None)
+        .unwrap();
+
+    assert_eq!(read, UnboundedFillResult::Eof(8));
+    assert_eq!(buffer.buf(), b"prefix\xe4\xb8");
 }
 
 /* Coverage note: `fill_until_str` relies on `read_once` and `shrink_targeted`.

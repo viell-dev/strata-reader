@@ -58,6 +58,11 @@ pub trait DynamicRead: BufRead {
     ///
     /// Returns the number of bytes read, or `0` if the buffer is full or no more data could be
     /// read.
+    ///
+    /// # Errors
+    ///
+    /// Returns any I/O error from the underlying reader other than
+    /// [`Interrupted`](io::ErrorKind::Interrupted), which is retried.
     fn fill(&mut self) -> io::Result<usize>;
 
     /// Reads from the underlying reader while `predicate` returns `true`.
@@ -70,6 +75,11 @@ pub trait DynamicRead: BufRead {
     /// Returns the total number of new bytes read. A return of `0` while `predicate` still returns
     /// `true` means it could not read more. See the implementor's documentation for specific stop
     /// conditions.
+    ///
+    /// # Errors
+    ///
+    /// Returns any I/O error from the underlying reader. Implementors document what stays in the
+    /// buffer after one.
     fn fill_while_dyn(&mut self, predicate: &mut dyn FnMut(&[u8]) -> bool) -> io::Result<usize>;
 }
 
@@ -110,6 +120,11 @@ pub trait DynamicReadExt: DynamicRead {
     /// # Ok(())
     /// # }
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// Returns any I/O error from the underlying reader. Implementors document what stays in the
+    /// buffer after one.
     fn fill_while<P>(&mut self, mut predicate: P) -> io::Result<usize>
     where
         P: FnMut(&[u8]) -> bool,

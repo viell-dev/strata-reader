@@ -90,7 +90,8 @@ fn test_utf8_delimiters_cross_reads_and_invalid_text_is_reported() {
     assert_eq!(reader.peek(usize::MAX), "b終端".as_bytes());
     assert_eq!(reader.peek_behind(usize::MAX), "a界".as_bytes());
 
-    // Invalid UTF-8 stops a text search after its bytes have reached the buffer
+    /* Invalid UTF-8 before the delimiter stops a text search once it reaches the buffer, however
+    the reads are split */
     let mut reader = Reader::new(Cursor::new(b"a\xffend"));
     let error = reader.fill_until_str("end").unwrap_err();
 
