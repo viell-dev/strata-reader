@@ -1,4 +1,4 @@
-//! Compare reader choices for sequential input, records, retention, and growth.
+//! Compare reader choices for sequential input, records, retention, growth, and text search.
 //! Each module states its question and timing boundary, then checks outputs before measuring.
 //! Run `cargo bench --bench reader`; use `-- --test` to run the correctness checks without timing.
 
@@ -17,6 +17,8 @@ mod growth;
 mod records;
 #[path = "reader/retention.rs"]
 mod retention;
+#[path = "reader/search.rs"]
+mod search;
 #[path = "reader/sequential.rs"]
 mod sequential;
 
@@ -25,6 +27,7 @@ criterion_group!(
     sequential::bench,
     records::bench,
     retention::bench,
-    growth::bench
+    growth::bench,
+    search::bench
 );
 criterion_main!(benches);
