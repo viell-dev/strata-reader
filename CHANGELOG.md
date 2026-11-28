@@ -57,6 +57,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Buffer` now explain when it is reported: all unread data is validated,
   including bytes after the delimiter, so the same input can succeed or fail
   depending on how the source splits its reads.
+- Correct the `Buffer` overview, which said growth is always automatic and
+  exponential and shrinking always manual. It now lists how each operation
+  changes the capacity. The replacement buffers of `take_buffer` and
+  `take_consumed` are documented to grow only through fills that read more
+  than once. Also document that `Reader::fill_amount` and `fill_exact` count
+  consumed bytes against `max_capacity`, and that the counts of
+  `DynamicRead::fill` and `Reader`'s `fill_to_end` and `fill_until` methods
+  do not say why they stopped.
 
 ## [0.1.3] - 2026-10-10
 
