@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   growing a 1 GiB buffer on a 32-bit target panicked with `capacity overflow`
   before attempting any allocation. The request now stays within the maximum;
   as with any `Vec`, an allocation the platform cannot satisfy still aborts.
+- `Buffer` fills without a growth limit now stop at the supported maximum
+  capacity. Previously they read into an empty slice there and reported EOF:
+  `fill_to_end` returned success with input left unread, and `fill_while`,
+  `fill_until`, `fill_until_char`, and `fill_until_str` returned `Eof`. Now
+  `fill_to_end` returns an `OutOfMemory` error and the others return `Capped`.
+  `Reader`'s fills always pass `max_capacity` and are unaffected.
 
 ## [0.1.3] - 2026-10-10
 
