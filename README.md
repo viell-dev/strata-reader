@@ -29,8 +29,11 @@ unpredictable, lookbehind is useful, and you want to manage buffer lifetime your
   clears the buffer after successful seeks, and `Seek::seek_relative()`, also available as an
   inherent method, can move within retained buffered data without touching the inner reader.
 
-[Benchmarks](benches/README.md) compare sequential reads, record processing, and buffer lifecycles;
-[measured results](benches/BASELINE.md) include the inputs and conclusions for each comparison.
+`Reader` is for control over buffer growth and retained data, not for speed. A
+[study of 0.1.2](https://github.com/viell-dev/strata-reader/blob/0.1.3/benches/BASELINE.md) on
+in-memory input found it about as fast as `BufReader` on large inputs and slower on inputs of a few
+KiB. [The benchmarks](benches/README.md) compare sequential reads, record processing, and buffer
+lifecycles; `cargo bench` runs them on your machine.
 
 ## Usage
 
