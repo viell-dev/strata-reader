@@ -1,7 +1,8 @@
 # Benchmarks
 
-[Results and conclusions](BASELINE.md) group measurements by the decision being compared.
-The source modules below contain the inputs, correctness checks, and timing loops.
+Each group below asks one question and links its source module, which holds the inputs,
+correctness checks, and timing loops. `cargo bench` builds and measures the library as checked
+out. The repository keeps no results, because timings depend on the machine they come from.
 
 ```bash
 cargo bench --bench reader -- --test       # Check every workload, without timing
@@ -79,28 +80,35 @@ The exact-sized case is deliberate: a full buffer may grow to make the read that
 The final capacities are checked as 24, 24, and 32 KiB respectively. Compare complete lifecycle
 times; this experiment cannot isolate the allocator's reallocation cost from everything else.
 
-## Reproduce and interpret
+## Run and compare
 
-The harness uses [Criterion 0.8.2](https://docs.rs/criterion/0.8.2/criterion/) as a development-only
-dependency, with plotting and parallel analysis disabled. Exact output checks run before timing;
-timed loops pass processed bytes to `std::hint::black_box`. All 41 cases also run in smoke mode
-under `cargo test --all-targets --all-features`.
+The harness uses [Criterion](https://docs.rs/criterion/) as a development-only dependency, with
+plotting and parallel analysis disabled. Exact output checks run before timing; timed loops pass
+processed bytes to `std::hint::black_box`. Every case also runs once as a smoke check under
+`cargo test --all-targets --all-features`.
 
-[The result record](BASELINE.md) includes the measured code, compiler, CPU/OS, command, and two
-runs. [results.csv](results.csv) preserves every point estimate and 95% confidence
-interval. [baseline.lock](baseline.lock) preserves the dependency resolution; the library's root
-lockfile remains untracked. In a separate checkout, copy it to `Cargo.lock` and use `--locked`.
-
-To compare a library change on the same machine:
+Timings depend on the machine, its power settings, and whatever else is running, so measure when
+a change is meant to affect speed, or might: before and after, on one machine, and report the
+numbers with the change. To compare the current commit with an earlier one:
 
 ```bash
+git switch --detach <earlier-commit>
 cargo bench --bench reader -- --save-baseline before
-# Change the library, keeping the workloads and configuration the same.
+git switch -
 cargo bench --bench reader -- --baseline before
 ```
 
+Criterion saves `before` under `target/criterion` and reports each case's change against it. Run
+both in the same checkout, or point both at one target directory with `CARGO_TARGET_DIR`, and use
+the same compiler. Each run measures the benchmark code checked out with it, so compare only cases
+that are unchanged between the two commits. With the results, record both commits, the compiler,
+the hardware, and anything else running. A second run shows whether differences repeat; neither
+says anything about other machines.
+
 These are warm, in-memory inputs, not disk/network, short-read, or concurrent workloads.
 Construction and final drops are timed in all groups except retention. Small cases include
-harness overhead. Record source revision, dependency resolution, compiler, hardware, power
-settings, and competing load with results. Two runs check repeatability on this host; they do
-not establish other machines' performance or a CI threshold.
+harness overhead.
+
+A study of 0.1.2, with two runs on one machine and written conclusions, remains at the
+[`0.1.3` tag](https://github.com/viell-dev/strata-reader/blob/0.1.3/benches/BASELINE.md). Its
+numbers describe that release on that host only.

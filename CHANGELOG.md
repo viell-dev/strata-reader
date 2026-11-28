@@ -17,6 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   revisits up to `needle.len() - 1` earlier bytes, as the documentation now
   states instead of "a small overlap".
 
+### Removed
+
+- The committed benchmark results: `benches/BASELINE.md`, `results.csv`, and
+  `baseline.lock`. They recorded one machine's runs of 0.1.2 and went stale
+  with every change to the measured code; the study remains at the `0.1.3`
+  tag. `benches/README.md` now explains how to compare two commits on your
+  own machine, and the README describes the comparison with `BufReader`
+  without numbers.
+
 ### Fixed
 
 - `Buffer::shrink_targeted` no longer sets the capacity above the allocated

@@ -47,7 +47,7 @@ description:
   Public-API scenarios live under [`tests/`](tests/README.md), and [`examples/`](examples/README.md)
   holds runnable programs with their own tests. [`benches/`](benches/README.md) holds Criterion
   benchmarks: `cargo test --all-targets` runs each case once as a smoke check, and `cargo bench`
-  measures them; their README describes the methodology and links the measured baseline. Tests,
+  measures them; their README describes the methodology and how to compare two commits. Tests,
   examples, and benchmarks all ship in the package.
 - Before submitting, run the fast checks with the development compiler:
 

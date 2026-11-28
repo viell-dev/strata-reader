@@ -44,8 +44,8 @@ Key design: `Buffer` does the heavy lifting; the `Reader` delegates to it while 
   and `test = true` in `Cargo.toml`; `examples/README.md` indexes them. Each source file states
   its purpose, run command, sample output, input policy, and error behavior.
 - `benches/reader.rs` is a Criterion harness with modules under `benches/reader/`, one per
-  question. `benches/README.md` is the methodology, `benches/BASELINE.md` the measured results,
-  `results.csv` the raw estimates, and `baseline.lock` the dependency resolution used. Validate
+  question. `benches/README.md` is the methodology and how to compare commits. The repository
+  keeps no measured results: report timings in the pull request or issue that needs them. Validate
   outputs before timing; the cases also run in smoke mode under `cargo test --all-targets`.
 - Test style everywhere: plain `fn test_*()` functions, explicit setup and actions, `.unwrap()`,
   state assertions, and short comments at each observable transition.
