@@ -8,6 +8,7 @@
 
 use super::*;
 use crate::constants::{CHUNK_SIZE, MAX_EXPONENTIAL_CAPACITY, MAX_SUPPORTED_CAPACITY};
+use std::cell::Cell;
 use std::io::{self, Cursor, Read};
 
 /// A reader that returns `Interrupted` once, then delegates to inner.
@@ -44,6 +45,31 @@ impl Buffer {
     pub fn inject_test_data(&mut self, data: &[u8]) {
         self.buf[self.len..self.len + data.len()].copy_from_slice(data);
         self.len += data.len();
+    }
+}
+
+thread_local! {
+    /// Replaces the supported maximum as the growth limit of uncapped fills on this thread.
+    pub(super) static UNCAPPED_GROWTH_LIMIT: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// Lowers the growth limit of uncapped fills on this thread until dropped.
+///
+/// The supported maximum is `isize::MAX` rounded down to a chunk, which tests cannot allocate. A
+/// limit of a few chunks reaches the same checks.
+#[must_use = "the limit is reset when the guard is dropped"]
+struct UncappedGrowthLimit;
+
+impl UncappedGrowthLimit {
+    fn set(limit: usize) -> Self {
+        UNCAPPED_GROWTH_LIMIT.set(Some(limit));
+        Self
+    }
+}
+
+impl Drop for UncappedGrowthLimit {
+    fn drop(&mut self) {
+        UNCAPPED_GROWTH_LIMIT.set(None);
     }
 }
 
@@ -978,6 +1004,27 @@ fn test_buffer_read_once() {
     assert_eq!(result.unwrap(), ReadOnce::Read);
     assert_eq!(total, 6);
     assert_eq!(buffer.buf(), b"Hello!");
+
+    // Without a growth limit, growth stops at the supported maximum, here lowered to two chunks
+    let _limit = UncappedGrowthLimit::set(2 * CHUNK_SIZE);
+    let mut buffer = Buffer::new();
+    let mut reader = Cursor::new(vec![b'a'; 3 * CHUNK_SIZE]);
+    let mut total = 0;
+    let first = buffer.read_once(&mut reader, &mut total, None);
+    let second = buffer.read_once(&mut reader, &mut total, None);
+
+    assert_eq!(first.unwrap(), ReadOnce::Read); // fills the starting chunk
+    assert_eq!(second.unwrap(), ReadOnce::Read); // grows to the limit first
+    assert_eq!(buffer.cap(), 2 * CHUNK_SIZE);
+
+    /* A full buffer at that maximum is capped, rather than passing the reader an empty slice and
+    reporting its `Ok(0)` as EOF */
+    let result = buffer.read_once(&mut reader, &mut total, None);
+
+    assert_eq!(result.unwrap(), ReadOnce::Capped);
+    assert_eq!(total, 2 * CHUNK_SIZE);
+    assert_eq!(buffer.cap(), 2 * CHUNK_SIZE);
+    assert_eq!(reader.position(), u64::try_from(2 * CHUNK_SIZE).unwrap()); // rest left unread
 }
 
 /* Coverage note: `read_once` Read, Eof, Capped, and growth paths are exercised
@@ -1281,6 +1328,19 @@ fn test_buffer_fill_to_end() {
     assert_eq!(&buffer.buf()[..raw.len()], raw.as_bytes());
     // Capacity should accommodate the combined data
     assert_eq!(buffer.cap(), 3 * CHUNK_SIZE);
+
+    /* Input that does not fit below the supported maximum, here lowered to three chunks, is an
+    error rather than success with input left unread */
+    let _limit = UncappedGrowthLimit::set(3 * CHUNK_SIZE);
+    let mut buffer = Buffer::new();
+    let mut cur = Cursor::new(&data.as_bytes()[..4 * CHUNK_SIZE]);
+    let err = buffer.fill_to_end(&mut cur).unwrap_err();
+
+    assert_eq!(err.kind(), io::ErrorKind::OutOfMemory);
+    assert_eq!(buffer.len(), 3 * CHUNK_SIZE); // bytes read before the limit are retained
+    assert_eq!(buffer.buf(), &data.as_bytes()[..buffer.len()]); // Data should match
+    assert_eq!(buffer.cap(), 3 * CHUNK_SIZE);
+    assert_eq!(cur.position(), u64::try_from(3 * CHUNK_SIZE).unwrap()); // rest left unread
 }
 
 /* Coverage note: `fill_to_end` relies on `read_once` and `shrink_targeted`.

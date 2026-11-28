@@ -784,12 +784,29 @@ impl Buffer {
         self.cap = next;
     }
 
+    /// Returns the growth limit of fills called without one: the supported maximum capacity.
+    ///
+    /// Unit tests can lower it on their own thread, to a [`CHUNK_SIZE`] multiple, so the limit is
+    /// reached without allocating `isize::MAX` bytes.
+    #[inline]
+    fn uncapped_growth_limit() -> usize {
+        #[cfg(test)]
+        {
+            if let Some(limit) = tests::UNCAPPED_GROWTH_LIMIT.get() {
+                return limit;
+            }
+        }
+
+        MAX_SUPPORTED_CAPACITY
+    }
+
     /// Grows (unless capped), reads once from `reader`, and updates bookkeeping.
     ///
-    /// When the buffer is full, `growth_limit` is consulted first. If `Some(limit)` and
-    /// `self.cap >= limit`, the read is skipped and [`ReadOnce::Capped`] is returned. Otherwise
-    /// the buffer grows before reading, using exponential growth when the next step fits within
-    /// the limit and linear growth toward the limit when it would overshoot.
+    /// When the buffer is full, the growth limit is consulted first: `growth_limit` rounded up to
+    /// a [`CHUNK_SIZE`] multiple, or the supported maximum capacity when it is `None`. If
+    /// `self.cap` has reached it, the read is skipped and [`ReadOnce::Capped`] is returned.
+    /// Otherwise the buffer grows before reading, using exponential growth when the next step fits
+    /// within the limit and linear growth toward the limit when it would overshoot.
     ///
     /// On success the read bytes are appended (`self.len` is advanced) and `*total_bytes_read` is
     /// incremented.
@@ -807,25 +824,22 @@ impl Buffer {
         if self.len >= self.cap {
             debug_assert_eq!(self.len, self.cap);
 
-            if let Some(limit) = growth_limit.map(Self::cap_up_linear) {
-                if self.cap >= limit {
-                    return Ok(ReadOnce::Capped);
-                }
+            /* Without a caller limit, growth still stops at the supported maximum, where `grow`
+            is a no-op. Reading on would pass the reader an empty slice and mistake its `Ok(0)`
+            for EOF. */
+            let limit = growth_limit.map_or_else(Self::uncapped_growth_limit, Self::cap_up_linear);
+            if self.cap >= limit {
+                return Ok(ReadOnce::Capped);
+            }
 
-                let next_exponential = Self::cap_up(self.cap + CHUNK_SIZE);
-                if next_exponential > limit {
-                    // Fail closed if a future caller stops normalizing `growth_limit`
-                    if Self::cap_up_linear(limit) > limit {
-                        return Ok(ReadOnce::Capped);
-                    }
-
-                    self.grow_targeted_linear(limit);
-                } else {
-                    self.grow();
-                }
+            if Self::cap_up(self.cap + CHUNK_SIZE) > limit {
+                self.grow_targeted_linear(limit);
             } else {
                 self.grow();
             }
+
+            // Both growth paths stay within the aligned limit and add at least one chunk
+            debug_assert!(self.len < self.cap && self.cap <= limit);
         }
 
         // Fill all available space, retrying on interrupt
@@ -951,6 +965,9 @@ impl Buffer {
                     self.shrink_targeted(starting_capacity);
                     return Ok(FillResult::Eof(total_bytes_read));
                 }
+                /* `read_once` only reports `Capped` for a full buffer. The growth above made
+                `cap >= target`, and until `amt` bytes are read, `len < target`, so the loop ends
+                before the buffer can fill. */
                 ReadOnce::Capped => unreachable!(),
             }
         }
@@ -1019,7 +1036,8 @@ impl Buffer {
     /// capacity while still fitting the buffered data.
     ///
     /// This method does not impose a caller-visible growth limit of its own; it keeps reading and
-    /// growing until EOF or an error occurs. In practice, available memory is the meaningful bound.
+    /// growing until EOF, an error, or the maximum capacity the implementation supports. In
+    /// practice, available memory is the meaningful bound.
     ///
     /// # Examples
     ///
@@ -1036,8 +1054,10 @@ impl Buffer {
     ///
     /// # Errors
     ///
-    /// Returns any I/O errors encountered while reading. On error, bytes read before the failure
-    /// remain in the buffer but the returned count is not available.
+    /// Returns any I/O errors encountered while reading, or an
+    /// [`OutOfMemory`](io::ErrorKind::OutOfMemory) error if the buffer reaches the supported
+    /// maximum capacity before EOF. On error, bytes read before the failure remain in the buffer
+    /// but the returned count is not available.
     pub fn fill_to_end(&mut self, mut reader: impl Read) -> io::Result<usize> {
         // Capture starting capacity to use as shrink limit
         let starting_capacity = self.cap;
@@ -1049,7 +1069,13 @@ impl Buffer {
             match self.read_once(&mut reader, &mut total_bytes_read, None)? {
                 ReadOnce::Read => {}
                 ReadOnce::Eof => break,
-                ReadOnce::Capped => unreachable!(),
+                // Like a `Vec` that cannot grow, report that the input did not fit
+                ReadOnce::Capped => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::OutOfMemory,
+                        "buffer reached its maximum supported capacity before EOF",
+                    ));
+                }
             }
         }
 
@@ -1065,10 +1091,10 @@ impl Buffer {
     /// (`&self.buf()[self.pos()..self.len()]`). Reading continues while the predicate returns
     /// `true`.
     ///
-    /// Pass a `growth_limit` to cap how large the buffer may grow, or `None` to leave growth
-    /// uncapped by the caller. Non-aligned limits are rounded up to the next [`CHUNK_SIZE`]
-    /// multiple. Returns [`UnboundedFillResult::Capped`] if the limit is reached before the
-    /// predicate returns `false`.
+    /// Pass a `growth_limit` to cap how large the buffer may grow, or `None` to grow up to the
+    /// maximum capacity the implementation supports. Non-aligned limits are rounded up to the
+    /// next [`CHUNK_SIZE`] multiple. Returns [`UnboundedFillResult::Capped`] if that limit is
+    /// reached before the predicate returns `false`.
     ///
     /// # Examples
     ///
@@ -1139,10 +1165,10 @@ impl Buffer {
     /// Existing unconsumed data is checked first, and the search continues from where the previous
     /// check left off.
     ///
-    /// Pass a `growth_limit` to cap how large the buffer may grow, or `None` to leave growth
-    /// uncapped by the caller. Non-aligned limits are rounded up to the next [`CHUNK_SIZE`]
-    /// multiple. Returns [`UnboundedFillResult::Capped`] if the limit is reached before the
-    /// delimiter is found.
+    /// Pass a `growth_limit` to cap how large the buffer may grow, or `None` to grow up to the
+    /// maximum capacity the implementation supports. Non-aligned limits are rounded up to the
+    /// next [`CHUNK_SIZE`] multiple. Returns [`UnboundedFillResult::Capped`] if that limit is
+    /// reached before the delimiter is found.
     ///
     /// # Examples
     ///
@@ -1408,10 +1434,10 @@ impl Buffer {
     /// Existing unconsumed data is checked first, and character matches are handled correctly even
     /// when their UTF-8 bytes span read boundaries.
     ///
-    /// Pass a `growth_limit` to cap how large the buffer may grow, or `None` to leave growth
-    /// uncapped by the caller. Non-aligned limits are rounded up to the next [`CHUNK_SIZE`]
-    /// multiple. Returns [`UnboundedFillResult::Capped`] if the limit is reached before `ch` is
-    /// found.
+    /// Pass a `growth_limit` to cap how large the buffer may grow, or `None` to grow up to the
+    /// maximum capacity the implementation supports. Non-aligned limits are rounded up to the
+    /// next [`CHUNK_SIZE`] multiple. Returns [`UnboundedFillResult::Capped`] if that limit is
+    /// reached before `ch` is found.
     ///
     /// # Examples
     ///
@@ -1444,10 +1470,11 @@ impl Buffer {
     /// Existing unconsumed data is checked first. A small overlap may be revisited between
     /// iterations so matches spanning read boundaries are not missed.
     ///
-    /// Pass a `growth_limit` to cap how large the buffer may grow, or `None` to leave growth
-    /// uncapped by the caller. Non-aligned limits are rounded up to the next [`CHUNK_SIZE`]
-    /// multiple. Returns [`UnboundedFillResult::Capped`] if the limit is reached before `needle`
-    /// is found, or [`UnboundedFillResult::Complete`] immediately if `needle` is empty.
+    /// Pass a `growth_limit` to cap how large the buffer may grow, or `None` to grow up to the
+    /// maximum capacity the implementation supports. Non-aligned limits are rounded up to the
+    /// next [`CHUNK_SIZE`] multiple. Returns [`UnboundedFillResult::Capped`] if that limit is
+    /// reached before `needle` is found, or [`UnboundedFillResult::Complete`] immediately if
+    /// `needle` is empty.
     ///
     /// # Examples
     ///
