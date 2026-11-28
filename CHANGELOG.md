@@ -34,6 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fill_until`, `fill_until_char`, and `fill_until_str` returned `Eof`. Now
   `fill_to_end` returns an `OutOfMemory` error and the others return `Capped`.
   `Reader`'s fills always pass `max_capacity` and are unaffected.
+- `Buffer::grow_targeted` no longer grows the buffer when its capacity already
+  meets the target, as documented. Previously it rounded the target up to a
+  power-of-two multiple of `CHUNK_SIZE` before comparing, so a capacity that
+  is not one, such as three chunks from `with_capacity`, grew to the next
+  power-of-two multiple. `grow` and the fills always request more than the
+  current capacity and are unaffected.
 
 ## [0.1.3] - 2026-10-10
 

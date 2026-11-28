@@ -649,6 +649,12 @@ impl Buffer {
     /// ```
     #[inline]
     pub fn grow_targeted(&mut self, target: usize) {
+        /* Check before rounding: a capacity that is not a power-of-two multiple, as from
+        `with_capacity` or linear growth, can meet `target` while `cap_up(target)` exceeds it. */
+        if target <= self.cap {
+            return;
+        }
+
         let next = Self::cap_up(target);
 
         if next > self.cap {
