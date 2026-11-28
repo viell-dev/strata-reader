@@ -12,12 +12,16 @@ unchanged; runtime behavior changes only as the entries below describe.
 
 ### Added
 
+- A security policy in `SECURITY.md`: report vulnerabilities privately through
+  GitHub's form, which is now enabled for the repository.
 - A text-search benchmark group: `fill_until_str` with needles of 4 bytes to
   4 KiB, through a source that returns 1 byte, 64 bytes, or everything
   requested per read, against a `fill_until` control.
 
 ### Changed
 
+- The pinned development toolchain in `rust-toolchain.toml` is now Rust
+  1.99.1. The Minimum Supported Rust Version is unchanged at 1.87.0.
 - `Buffer::fill_until_str`, and with it `Reader::fill_until_str`, decodes each
   read's new bytes once while the unconsumed data is shorter than the needle,
   and searches all of it once the needle fits. Previously it decoded all of
@@ -75,6 +79,7 @@ unchanged; runtime behavior changes only as the entries below describe.
   failed in one read but succeeded when split across two.
 - Document the errors of `Reader`'s fills, `Reader::seek_relative`,
   `DynamicRead::fill` and `fill_while_dyn`, and `DynamicReadExt::fill_while`,
+  and the `InvalidInput` error of `Buffer::fill_amount` and `fill_exact`,
   including the `InvalidData` error that `Reader::fill_until_char` and
   `fill_until_str` return for invalid UTF-8. The text fills of `Reader` and
   `Buffer` now explain when it is reported: all unread data is validated,
@@ -87,9 +92,9 @@ unchanged; runtime behavior changes only as the entries below describe.
 - Correct the `Buffer` overview, which said growth is always automatic and
   exponential and shrinking always manual. It now lists how each operation
   changes the capacity. The replacement buffers of `take_buffer` and
-  `take_consumed` are documented to grow only through fills that read more
-  than once. Also document that `Reader::fill_amount` and `fill_exact` count
-  consumed bytes against `max_capacity`, and that the counts of
+  `take_consumed` are documented to grow only through fills other than a
+  single `fill`. Also document that `Reader::fill_amount` and `fill_exact`
+  count consumed bytes against `max_capacity`, and that the counts of
   `DynamicRead::fill` and `Reader`'s `fill_to_end` and `fill_until` methods
   do not say why they stopped.
 

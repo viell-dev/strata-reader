@@ -960,7 +960,9 @@ impl Buffer {
     ///
     /// # Errors
     ///
-    /// Returns any I/O errors encountered while reading from the reader.
+    /// Returns an [`InvalidInput`](io::ErrorKind::InvalidInput) error, without reading, if `amt`
+    /// more bytes would exceed the maximum capacity the implementation supports. Otherwise returns
+    /// any I/O errors encountered while reading from the reader.
     #[expect(clippy::arithmetic_side_effects, reason = "Safe by overflow check")]
     pub fn fill_amount(&mut self, mut reader: impl Read, amt: usize) -> io::Result<FillResult> {
         // Check if the requested amount exceeds what we can possibly accommodate
@@ -1019,8 +1021,10 @@ impl Buffer {
     ///
     /// # Errors
     ///
-    /// Returns [`io::ErrorKind::UnexpectedEof`] if the reader cannot provide the full amount. On
-    /// error, the buffer contents are unspecified (some bytes may have been read).
+    /// Returns an [`InvalidInput`](io::ErrorKind::InvalidInput) error, without reading, if `amt`
+    /// more bytes would exceed the maximum capacity the implementation supports, and
+    /// [`io::ErrorKind::UnexpectedEof`] if the reader cannot provide the full amount. On error, the
+    /// buffer contents are unspecified (some bytes may have been read).
     #[expect(
         clippy::arithmetic_side_effects,
         clippy::indexing_slicing,
