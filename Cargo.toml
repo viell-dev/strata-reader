@@ -10,14 +10,7 @@ categories = ["data-structures", "parsing"]
 license = "MPL-2.0"
 readme = "README.md"
 include = [
-  "src/buffer.rs",
-  "src/buffer/tests.rs",
-  "src/constants.rs",
-  "src/constants/tests.rs",
-  "src/lib.rs",
-  "src/read.rs",
-  "src/reader.rs",
-  "src/reader/tests.rs",
+  "src/**",
   "benches/**",
   "examples/**",
   "tests/**",
@@ -31,13 +24,6 @@ include = [
   "README.md",
   "rust-toolchain.toml",
 ]
-
-[dev-dependencies]
-criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
-
-[[bench]]
-name = "reader"
-harness = false
 
 [lints.rust]
 future_incompatible = { level = "warn", priority = -1 }
@@ -69,6 +55,15 @@ print_stdout = "warn"
 todo = "warn"
 unimplemented = "warn"
 unwrap_used = "warn"
+
+[dev-dependencies]
+criterion = { version = "0.8.2", default-features = false, features = [
+  "cargo_bench_support",
+] }
+
+[[bench]]
+name = "reader"
+harness = false
 
 [[example]]
 name = "records"
