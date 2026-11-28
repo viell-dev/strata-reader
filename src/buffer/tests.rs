@@ -801,6 +801,27 @@ fn test_buffer_grow_targeted() {
     assert_eq!(buffer.cap(), 256 * CHUNK_SIZE);
     assert!(buffer.buf.capacity() >= 256 * CHUNK_SIZE); // Also double check the internals
     assert_eq!(buffer.buf.len(), 256 * CHUNK_SIZE);
+
+    // A capacity that is not a power-of-2 multiple is kept while it meets the target
+    let mut buffer = Buffer::with_capacity(3 * CHUNK_SIZE);
+
+    // An equal target is a no-op, although it rounds to 4 * CHUNK_SIZE
+    buffer.grow_targeted(3 * CHUNK_SIZE);
+    assert_eq!(buffer.cap(), 3 * CHUNK_SIZE);
+    assert!(buffer.buf.capacity() >= 3 * CHUNK_SIZE); // Also double check the internals
+    assert_eq!(buffer.buf.len(), 3 * CHUNK_SIZE);
+
+    // So is a smaller target that also rounds to 4 * CHUNK_SIZE
+    buffer.grow_targeted(2 * CHUNK_SIZE + 1);
+    assert_eq!(buffer.cap(), 3 * CHUNK_SIZE);
+    assert!(buffer.buf.capacity() >= 3 * CHUNK_SIZE); // Also double check the internals
+    assert_eq!(buffer.buf.len(), 3 * CHUNK_SIZE);
+
+    // A target one byte above the capacity still rounds to the next power-of-2 multiple
+    buffer.grow_targeted(3 * CHUNK_SIZE + 1);
+    assert_eq!(buffer.cap(), 4 * CHUNK_SIZE);
+    assert!(buffer.buf.capacity() >= 4 * CHUNK_SIZE); // Also double check the internals
+    assert_eq!(buffer.buf.len(), 4 * CHUNK_SIZE);
 }
 
 #[test]
