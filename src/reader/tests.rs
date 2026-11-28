@@ -313,8 +313,8 @@ fn test_reader_read_read_exact() {
 
     // Check that the state matches expectations
     assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
-    /* This assertion is "undefined behavior" according to the `Read` contract.
-    But all bytes up-to an EOF will be read in our implementation. */
+    /* The `Read` contract leaves the buffer's contents unspecified after this error. The
+    assertion pins this implementation's behavior beyond that: every byte up to EOF is read */
     assert_eq!(&buf[..data.len()], data.as_bytes());
 
     // Create a reader that is interrupted once against some data

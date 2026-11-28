@@ -135,10 +135,28 @@ enum ReadOnce {
 ///
 /// # Capacity Management
 ///
-/// All capacities are multiples of [`CHUNK_SIZE`].
-/// - **Growth**: Automatic and exponential, rounds up to power-of-two multiples of `CHUNK_SIZE`.
-/// - **Shrinking**: Manual and linear, shrinks to the smallest `CHUNK_SIZE` multiple that can
-///   hold the retained data.
+/// All capacities are multiples of [`CHUNK_SIZE`], and at least one chunk. Growth is exponential,
+/// to power-of-two multiples of `CHUNK_SIZE`, or linear, to the nearest multiple; shrinking is
+/// linear. Which operations change the capacity, and how:
+///
+/// - [`fill`](Self::fill) reads into the free space only and never grows the buffer.
+/// - [`fill_amount`](Self::fill_amount) and [`fill_exact`](Self::fill_exact) grow linearly, before
+///   reading, to fit the requested amount. `fill_amount` releases that growth if it reaches EOF
+///   first, and `fill_exact` keeps it.
+/// - [`fill_to_end`](Self::fill_to_end), [`fill_while`](Self::fill_while), and the `fill_until`
+///   methods grow exponentially each time the buffer is full, with a last linear step up to their
+///   growth limit. On completion or EOF they release that growth, back to the starting capacity or
+///   the smallest that holds the data, whichever is larger. After a read error, or when they stop
+///   at the limit, they keep it.
+/// - [`grow`](Self::grow) and [`grow_targeted`](Self::grow_targeted) grow exponentially, and
+///   [`grow_targeted_linear`](Self::grow_targeted_linear) linearly.
+/// - [`shrink`](Self::shrink) shrinks to the smallest capacity that holds the data, and
+///   [`shrink_targeted`](Self::shrink_targeted) to that or a target, whichever is larger. Neither
+///   ever grows the buffer. [`discard`](Self::discard) clears the data, then shrinks to one chunk.
+/// - When any data is consumed, [`take_consumed`](Self::take_consumed) gives both the returned and
+///   the remaining buffer the smallest capacity that holds their data.
+/// - [`clear`](Self::clear), [`compact`](Self::compact), and moving the read position leave the
+///   capacity unchanged.
 ///
 /// # Invariants
 ///

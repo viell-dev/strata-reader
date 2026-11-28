@@ -437,7 +437,7 @@ impl<R: Read + ?Sized> DynamicRead for Reader<R> {
     fn fill(&mut self) -> io::Result<usize> {
         self.buffer
             .fill(&mut self.inner)
-            .map(|reader| reader.count())
+            .map(|result| result.count())
     }
 
     /// Reads from the underlying reader while `predicate` returns `true`.
@@ -455,7 +455,7 @@ impl<R: Read + ?Sized> DynamicRead for Reader<R> {
     fn fill_while_dyn(&mut self, predicate: &mut dyn FnMut(&[u8]) -> bool) -> io::Result<usize> {
         self.buffer
             .fill_while(&mut self.inner, predicate, Some(self.max_capacity))
-            .map(|reader| reader.count())
+            .map(|result| result.count())
     }
 }
 
@@ -513,7 +513,9 @@ impl<R: ?Sized> Reader<R> {
     /// reads. It includes any unconsumed read-ahead; handle those bytes before continuing with
     /// input from the replacement buffer.
     ///
-    /// The replacement starts at the default capacity; it will grow as subsequent reads require.
+    /// The replacement starts at the default capacity. Only the fills that read more than once
+    /// grow it; a single [`fill`](DynamicRead::fill) and the standard [`Read`] and [`BufRead`]
+    /// methods use its existing space.
     #[inline]
     pub fn take_buffer(&mut self) -> Buffer {
         std::mem::take(&mut self.buffer)
@@ -528,10 +530,12 @@ impl<R: ?Sized> Reader<R> {
     /// consumed. The unconsumed bytes stay in the reader at the start of a fresh replacement
     /// buffer, so subsequent reads continue where they left off.
     ///
-    /// The replacement starts at the smallest capacity that fits the unconsumed data; it will
-    /// grow as subsequent reads require. This allocates a replacement and copies the unconsumed
-    /// suffix into it. Shrinking the returned buffer may also move its storage. When nothing is
-    /// consumed, an empty default buffer is returned and the reader's buffer is left unchanged.
+    /// The replacement starts at the smallest capacity that fits the unconsumed data. Only the
+    /// fills that read more than once grow it; a single [`fill`](DynamicRead::fill) and the
+    /// standard [`Read`] and [`BufRead`] methods use its existing space. This allocates a
+    /// replacement and copies the unconsumed suffix into it. Shrinking the returned buffer may also
+    /// move its storage. When nothing is consumed, an empty default buffer is returned and the
+    /// reader's buffer is left unchanged.
     #[must_use = "use `compact` to discard the consumed data instead"]
     #[inline]
     pub fn take_consumed(&mut self) -> Buffer {
@@ -598,14 +602,16 @@ impl<R: Read + ?Sized> Reader<R> {
     /// # Errors
     ///
     /// Returns an [`InvalidInput`](io::ErrorKind::InvalidInput) error, without reading, if `amt`
-    /// more bytes would not fit within `max_capacity`. Otherwise returns any I/O error from the
-    /// underlying reader; bytes read before the error stay in the buffer.
+    /// more bytes would not fit within `max_capacity`. The check counts every retained byte,
+    /// consumed ones included, so call [`compact`](DynamicRead::compact) or
+    /// [`take_consumed`](Self::take_consumed) first to make room. Otherwise returns any I/O error
+    /// from the underlying reader; bytes read before the error stay in the buffer.
     pub fn fill_amount(&mut self, amt: usize) -> io::Result<usize> {
         self.ensure_fill_within_max_capacity(amt)?;
 
         self.buffer
             .fill_amount(&mut self.inner, amt)
-            .map(|reader| reader.count())
+            .map(|result| result.count())
     }
 
     /// Fills the buffer with exactly `amt` additional bytes from the underlying reader, growing as
@@ -614,7 +620,9 @@ impl<R: Read + ?Sized> Reader<R> {
     /// # Errors
     ///
     /// Returns an [`InvalidInput`](io::ErrorKind::InvalidInput) error, without reading, if `amt`
-    /// more bytes would not fit within `max_capacity`. Returns an
+    /// more bytes would not fit within `max_capacity`. The check counts every retained byte,
+    /// consumed ones included, so call [`compact`](DynamicRead::compact) or
+    /// [`take_consumed`](Self::take_consumed) first to make room. Returns an
     /// [`UnexpectedEof`](io::ErrorKind::UnexpectedEof) error if the reader reaches EOF first, and
     /// any other I/O error from the underlying reader. After an I/O error the source may have
     /// advanced; do not rely on recovering partial new input from the buffer. Use a non-exact fill
@@ -627,7 +635,8 @@ impl<R: Read + ?Sized> Reader<R> {
 
     /// Reads from the underlying reader until EOF or `max_capacity` is reached.
     ///
-    /// Returns the total number of bytes read.
+    /// Returns the total number of bytes read. The count alone does not say which of the two
+    /// stopped the fill: when the buffer ends up full at `max_capacity`, input may remain unread.
     ///
     /// # Errors
     ///
@@ -644,7 +653,9 @@ impl<R: Read + ?Sized> Reader<R> {
     /// Existing unconsumed data is checked first, and newly read data is appended to the retained
     /// buffer. The delimiter remains in the buffer when found.
     ///
-    /// Returns the total number of bytes read.
+    /// Returns the total number of bytes read. The count alone does not say whether the delimiter
+    /// was found: if it is not in the unread data and the buffer is full at `max_capacity`, input
+    /// may remain unread.
     ///
     /// # Errors
     ///
@@ -653,7 +664,7 @@ impl<R: Read + ?Sized> Reader<R> {
     pub fn fill_until(&mut self, byte: u8) -> io::Result<usize> {
         self.buffer
             .fill_until(&mut self.inner, byte, Some(self.max_capacity))
-            .map(|reader| reader.count())
+            .map(|result| result.count())
     }
 
     /// Reads from the underlying reader until a character delimiter is found, EOF, or
@@ -662,7 +673,9 @@ impl<R: Read + ?Sized> Reader<R> {
     /// Existing unconsumed data is checked first. Multi-byte characters that span read boundaries
     /// are handled correctly, and the delimiter remains in the buffer when found.
     ///
-    /// Returns the total number of bytes read.
+    /// Returns the total number of bytes read. The count alone does not say whether the delimiter
+    /// was found: if it is not in the unread data and the buffer is full at `max_capacity`, input
+    /// may remain unread.
     ///
     /// # Errors
     ///
@@ -673,7 +686,7 @@ impl<R: Read + ?Sized> Reader<R> {
     pub fn fill_until_char(&mut self, ch: char) -> io::Result<usize> {
         self.buffer
             .fill_until_char(&mut self.inner, ch, Some(self.max_capacity))
-            .map(|reader| reader.count())
+            .map(|result| result.count())
     }
 
     /// Reads from the underlying reader until a string delimiter is found, EOF, or `max_capacity`
@@ -682,7 +695,9 @@ impl<R: Read + ?Sized> Reader<R> {
     /// Existing unconsumed data is checked first. Matches that span read boundaries are handled
     /// correctly, and the delimiter remains in the buffer when found.
     ///
-    /// Returns the total number of bytes read.
+    /// Returns the total number of bytes read. The count alone does not say whether the delimiter
+    /// was found: if it is not in the unread data and the buffer is full at `max_capacity`, input
+    /// may remain unread.
     ///
     /// # Errors
     ///
@@ -700,7 +715,7 @@ impl<R: Read + ?Sized> Reader<R> {
     pub fn fill_until_str(&mut self, needle: &str) -> io::Result<usize> {
         self.buffer
             .fill_until_str(&mut self.inner, needle, Some(self.max_capacity))
-            .map(|reader| reader.count())
+            .map(|result| result.count())
     }
 }
 

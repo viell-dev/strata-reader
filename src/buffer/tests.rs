@@ -54,7 +54,7 @@ impl Buffer {
     #[expect(
         clippy::indexing_slicing,
         clippy::arithmetic_side_effects,
-        reason = "Used in tests only, so it being unsafe is fine"
+        reason = "Tests size the data to fit the free capacity; it panics otherwise, as documented"
     )]
     pub fn inject_test_data(&mut self, data: &[u8]) {
         self.buf[self.len..self.len + data.len()].copy_from_slice(data);

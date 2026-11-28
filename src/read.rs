@@ -57,7 +57,8 @@ pub trait DynamicRead: BufRead {
     /// available buffer space.
     ///
     /// Returns the number of bytes read, or `0` if the buffer is full or no more data could be
-    /// read.
+    /// read. The count alone cannot tell those two apart: to see whether the buffer is full,
+    /// compare the length of [`buffer`](Self::buffer) with [`capacity`](Self::capacity).
     ///
     /// # Errors
     ///
