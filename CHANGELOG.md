@@ -68,6 +68,11 @@ unchanged; runtime behavior changes only as the entries below describe.
   is not one, such as three chunks from `with_capacity`, grew to the next
   power-of-two multiple. `grow` and the fills always request more than the
   current capacity and are unaffected.
+- `Buffer::fill_until_char` and `fill_until_str`, and with them the `Reader`
+  methods, now report a stray UTF-8 continuation byte at the start of a read
+  as invalid when it follows decoded text. Previously the search skipped it
+  for a one-byte delimiter, such as `fill_until_char('\n')`, so the same bytes
+  failed in one read but succeeded when split across two.
 - Document the errors of `Reader`'s fills, `Reader::seek_relative`,
   `DynamicRead::fill` and `fill_while_dyn`, and `DynamicReadExt::fill_while`,
   including the `InvalidData` error that `Reader::fill_until_char` and

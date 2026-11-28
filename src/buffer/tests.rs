@@ -2251,6 +2251,38 @@ fn test_buffer_fill_until_str() {
 
     assert_eq!(read, UnboundedFillResult::Eof(8));
     assert_eq!(buffer.buf(), b"prefix\xe4\xb8");
+
+    // A stray continuation byte after decoded text fails too, even when it starts a read
+    let mut buffer = Buffer::new();
+    let source = ShortReads {
+        inner: Cursor::new(b"ab\x80"),
+        limit: 2,
+    };
+    let error = buffer.fill_until_str(source, "wxyz", None).unwrap_err(); // Longer than the data
+
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(buffer.buf(), b"ab\x80");
+
+    // So does one before a one-byte needle, whose search starts where the decoded text ends
+    let mut buffer = Buffer::new();
+    let source = ShortReads {
+        inner: Cursor::new(b"ab\x80\n"),
+        limit: 2,
+    };
+    let error = buffer.fill_until_str(source, "\n", None).unwrap_err();
+
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(buffer.buf(), b"ab\x80\n");
+
+    // Continuation bytes before any text are all skipped, even across reads
+    let mut buffer = Buffer::new();
+    let source = ShortReads {
+        inner: Cursor::new(b"\x80\x80END"),
+        limit: 1,
+    };
+    let read = buffer.fill_until_str(source, "END", None).unwrap();
+
+    assert_eq!(read, UnboundedFillResult::Complete(5));
 }
 
 /* Coverage note: `fill_until_str` relies on `read_once` and `shrink_targeted`.
