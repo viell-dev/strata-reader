@@ -935,9 +935,18 @@ impl Buffer {
             }
         }
 
-        let result = reader.read_buf_exact(buf.unfilled());
-        debug_assert!(result.is_err() || buf.len() == end - start);
-        result?;
+        reader.read_buf_exact(buf.unfilled())?;
+
+        /* `Read` is a safe trait, so an implementation can return `Ok(())` without filling the
+        cursor, against `read_buf_exact`'s contract. Only the filled bytes are then known to be
+        initialized, so report the short read as the unexpected EOF it should have been, before
+        marking anything initialized. */
+        if buf.len() != end - start {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "failed to fill whole buffer",
+            ));
+        }
 
         self.initialized = self.initialized.max(end);
         Ok(())

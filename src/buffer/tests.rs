@@ -11,6 +11,7 @@ use super::*;
 use crate::constants::{CHUNK_SIZE, MAX_EXPONENTIAL_CAPACITY, MAX_SUPPORTED_CAPACITY};
 use std::cell::Cell;
 use std::io::{self, BorrowedCursor, Cursor, Read};
+use std::panic;
 
 /// A reader that returns `Interrupted` once, then delegates to inner.
 pub(crate) struct InterruptOnceReader<R> {
@@ -75,6 +76,49 @@ impl Read for RecordingRead<'_> {
         self.data = remaining;
 
         Ok(amt)
+    }
+}
+
+/// What a [`ScriptedReadExact`] call does after appending its bytes.
+#[derive(Clone, Copy, Debug)]
+enum Then {
+    Succeed,
+    Fail,
+    Panic,
+}
+
+/// A reader whose `read_buf_exact` appends only the next scripted number of bytes, then succeeds,
+/// fails, or panics as scripted. Succeeding after a short append is something a safe
+/// implementation can do despite the method's contract. `usize::MAX` appends all the cursor takes.
+struct ScriptedReadExact<'a> {
+    data: &'a [u8],
+    script: Vec<(usize, Then)>,
+    calls: usize,
+}
+
+impl Read for ScriptedReadExact<'_> {
+    fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+        panic!("the scripted read_buf_exact implementation should be used")
+    }
+
+    fn read_buf_exact(&mut self, mut buf: BorrowedCursor<'_, u8>) -> io::Result<()> {
+        let (fill, then) = self
+            .script
+            .get(self.calls)
+            .copied()
+            .unwrap_or((0, Then::Succeed));
+        self.calls = self.calls.saturating_add(1);
+
+        let amt = fill.min(buf.capacity()).min(self.data.len());
+        let (read, remaining) = self.data.split_at(amt);
+        buf.append(read);
+        self.data = remaining;
+
+        match then {
+            Then::Succeed => Ok(()),
+            Then::Fail => Err(io::Error::other("failed after appending")),
+            Then::Panic => panic!("panicked after appending"),
+        }
     }
 }
 
@@ -1474,6 +1518,89 @@ fn test_buffer_fill_exact() {
     // We should get an InvalidInput error
     assert!(result.is_err());
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+
+    /* `read_buf_exact` can return `Ok(())` without filling the cursor. That must be reported as an
+    unexpected EOF, and the unfilled bytes must not become part of the buffer's data */
+
+    // No progress at all
+    let mut buffer = Buffer::new();
+    let reader = ScriptedReadExact {
+        data: b"ab",
+        script: vec![(0, Then::Succeed)],
+        calls: 0,
+    };
+    let error = buffer.fill_exact(reader, 2).unwrap_err();
+
+    assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    assert_eq!(buffer.buf(), b"");
+
+    // Partial progress, after which the space is still safe to fill
+    let reader = ScriptedReadExact {
+        data: b"ab",
+        script: vec![(1, Then::Succeed)],
+        calls: 0,
+    };
+    let error = buffer.fill_exact(reader, 2).unwrap_err();
+
+    assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    assert_eq!(buffer.buf(), b"");
+    buffer.fill_exact(Cursor::new(b"cd"), 2).unwrap();
+    assert_eq!(buffer.buf(), b"cd");
+
+    /* A request that spans initialized spare capacity and new, uninitialized capacity is read in
+    two parts. The default `read_buf` initializes the whole free space, so after this fill the
+    rest of the first chunk is initialized, and a chunk-sized request needs new capacity too */
+    let mut buffer = Buffer::new();
+    buffer
+        .fill(DefaultRead {
+            inner: Cursor::new(b"abc"),
+        })
+        .unwrap();
+    let reader = ScriptedReadExact {
+        data: &data.as_bytes()[..CHUNK_SIZE],
+        // The initialized part fills, the uninitialized part does not
+        script: vec![(usize::MAX, Then::Succeed), (0, Then::Succeed)],
+        calls: 0,
+    };
+    let error = buffer.fill_exact(reader, CHUNK_SIZE).unwrap_err();
+
+    assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    assert_eq!(buffer.buf(), b"abc");
+
+    /* An implementation can also append to the second part and then fail or panic. Neither may
+    change the data, and the buffer must stay consistent for a later fill across the same boundary */
+    for then in [Then::Fail, Then::Panic] {
+        let mut buffer = Buffer::new();
+        buffer
+            .fill(DefaultRead {
+                inner: Cursor::new(b"abc"),
+            })
+            .unwrap();
+        let reader = ScriptedReadExact {
+            data: &data.as_bytes()[..CHUNK_SIZE],
+            script: vec![(usize::MAX, Then::Succeed), (1, then)],
+            calls: 0,
+        };
+        let outcome = panic::catch_unwind(panic::AssertUnwindSafe(|| {
+            buffer.fill_exact(reader, CHUNK_SIZE)
+        }));
+
+        if matches!(then, Then::Fail) {
+            assert_eq!(outcome.unwrap().unwrap_err().kind(), io::ErrorKind::Other);
+        } else {
+            assert!(outcome.is_err(), "{then:?} should have panicked");
+        }
+        assert_eq!(buffer.buf(), b"abc");
+        assert!(buffer.len <= buffer.initialized && buffer.initialized <= buffer.cap);
+
+        // A later fill across the same boundary writes the discarded bytes again
+        let source = Cursor::new(&data.as_bytes()[..CHUNK_SIZE]);
+        buffer.fill_exact(source, CHUNK_SIZE).unwrap();
+
+        assert_eq!(&buffer.buf()[..3], b"abc");
+        assert_eq!(&buffer.buf()[3..], &data.as_bytes()[..CHUNK_SIZE]);
+        assert!(buffer.len <= buffer.initialized && buffer.initialized <= buffer.cap);
+    }
 }
 
 /* Coverage note: `fill_exact` relies on `grow_targeted_linear` for preallocation.
