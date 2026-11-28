@@ -11,6 +11,7 @@ use super::*;
 use crate::buffer::tests::InterruptOnceReader;
 use crate::constants::CHUNK_SIZE;
 use std::io::{self, Cursor, IoSliceMut, Read, Seek, SeekFrom};
+use std::panic;
 
 /// A reader that counts `Seek::seek` calls and optionally fails the Nth one.
 ///
@@ -36,6 +37,72 @@ impl<R: Seek> Seek for SeekCountingReader<R> {
         }
         self.inner.seek(pos)
     }
+}
+
+/// How a [`HostileReadToEnd`] source misbehaves in `read_to_end`.
+#[derive(Clone, Copy, Debug)]
+enum Hostility {
+    /// Appends an invalid byte, then returns an I/O error.
+    InvalidThenError,
+    /// Appends an invalid byte, then panics.
+    InvalidThenPanic,
+    /// Shrinks the vector to one byte, then appends an invalid byte and succeeds.
+    ShrinkToInvalid,
+    /// Clears the vector, then appends an invalid byte and panics.
+    ClearThenPanic,
+    /// Appends valid bytes, then returns an I/O error.
+    ValidThenError,
+}
+
+/// A source whose `read_to_end` is free to do anything a safe implementation may, not only append.
+struct HostileReadToEnd(Hostility);
+
+impl Read for HostileReadToEnd {
+    fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+        Ok(0)
+    }
+
+    fn read_to_end(&mut self, buf: &mut Vec<u8>) -> io::Result<usize> {
+        match self.0 {
+            Hostility::InvalidThenError => {
+                buf.push(0xFF);
+                Err(io::Error::other("failed after an invalid byte"))
+            }
+            Hostility::InvalidThenPanic => {
+                buf.push(0xFF);
+                panic!("panicked after an invalid byte");
+            }
+            Hostility::ShrinkToInvalid => {
+                buf.truncate(1);
+                buf.push(0xFF);
+                Ok(1)
+            }
+            Hostility::ClearThenPanic => {
+                buf.clear();
+                buf.push(0xFF);
+                panic!("panicked after clearing");
+            }
+            Hostility::ValidThenError => {
+                buf.extend_from_slice(b"partial");
+                Err(io::Error::other("failed after valid bytes"))
+            }
+        }
+    }
+}
+
+/// Calls `read_to_string` on a reader over `hostility`, with `buffered` already read into the
+/// reader and `prefix` already in the string. Returns the outcome, `None` for a panic, and the
+/// string afterwards.
+fn read_to_string_through(
+    hostility: Hostility,
+    buffered: &[u8],
+    prefix: &str,
+) -> (Option<io::Result<usize>>, String) {
+    let mut reader = Reader::new(HostileReadToEnd(hostility));
+    reader.buffer.inject_test_data(buffered);
+    let mut buf = String::from(prefix);
+    let outcome = panic::catch_unwind(panic::AssertUnwindSafe(|| reader.read_to_string(&mut buf)));
+    (outcome.ok(), buf)
 }
 
 /// A reader whose calls alternate: an `Interrupted` error, then a read of at most `limit` bytes.
@@ -266,6 +333,45 @@ fn test_reader_read_read_to_string() {
 
     // Check that the state matches expectations
     assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(buf, "keep me");
+
+    /* The fast path lends the string's bytes to `read_to_end`, which may leave anything in them.
+    Whatever the inner reader does, the string must end up empty unless all of it is valid */
+
+    // Invalid bytes, then an I/O error: the I/O error is reported and the bytes are cleared
+    let (outcome, buf) = read_to_string_through(Hostility::InvalidThenError, b"", "");
+    let err = outcome.unwrap().unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::Other);
+    assert_eq!(buf.as_bytes(), b""); // Bytes, in case they are not valid UTF-8
+
+    // Invalid bytes, then a panic: the bytes are cleared while unwinding
+    let (outcome, buf) = read_to_string_through(Hostility::InvalidThenPanic, b"", "");
+    assert!(outcome.is_none());
+    assert_eq!(buf.as_bytes(), b""); // Bytes, in case they are not valid UTF-8
+
+    // Buffered bytes cut short and followed by an invalid byte are reported and cleared
+    let (outcome, buf) = read_to_string_through(Hostility::ShrinkToInvalid, b"abc", "");
+    let err = outcome.unwrap().unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(buf.as_bytes(), b""); // Bytes, in case they are not valid UTF-8
+
+    // Buffered bytes cleared and replaced by an invalid byte, then a panic, are cleared too
+    let (outcome, buf) = read_to_string_through(Hostility::ClearThenPanic, b"abc", "");
+    assert!(outcome.is_none());
+    assert_eq!(buf.as_bytes(), b""); // Bytes, in case they are not valid UTF-8
+
+    // Valid bytes read before an I/O error are kept, as std does
+    let (outcome, buf) = read_to_string_through(Hostility::ValidThenError, b"", "");
+    let err = outcome.unwrap().unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::Other);
+    assert_eq!(buf, "partial");
+
+    // On the fallback path, the string's existing text survives an error or a panic
+    let (outcome, buf) = read_to_string_through(Hostility::InvalidThenError, b"", "keep me");
+    assert_eq!(outcome.unwrap().unwrap_err().kind(), io::ErrorKind::Other);
+    assert_eq!(buf, "keep me");
+    let (outcome, buf) = read_to_string_through(Hostility::InvalidThenPanic, b"", "keep me");
+    assert!(outcome.is_none());
     assert_eq!(buf, "keep me");
 }
 
