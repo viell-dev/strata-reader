@@ -21,7 +21,7 @@ unchanged; runtime behavior changes only as the entries below describe.
 ### Changed
 
 - The pinned development toolchain in `rust-toolchain.toml` is now Rust
-  1.99.1. The Minimum Supported Rust Version is unchanged at 1.87.0.
+  1.100.1. The Minimum Supported Rust Version is unchanged at 1.87.0.
 - `Buffer::fill_until_str`, and with it `Reader::fill_until_str`, decodes each
   read's new bytes once while the unconsumed data is shorter than the needle,
   and searches all of it once the needle fits. Previously it decoded all of
